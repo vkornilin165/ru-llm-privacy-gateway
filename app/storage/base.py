@@ -1,0 +1,41 @@
+from dataclasses import dataclass, field
+from typing import Protocol
+
+from app.domain.models import EntityType
+
+
+@dataclass
+class SessionMapping:
+    """Двусторонняя таблица замен в рамках одной сессии."""
+
+    placeholder_to_value: dict[str, str] = field(default_factory=dict)
+    value_to_placeholder: dict[str, str] = field(default_factory=dict)
+    counters: dict[str, int] = field(default_factory=dict)
+
+    def get_or_create_placeholder(self, entity_type: EntityType, value: str) -> str:
+        """Возвращает существующую метку для значения или создаёт новую."""
+        existing = self.value_to_placeholder.get(value)
+        if existing is not None:
+            return existing
+
+        prefix = entity_type.value
+        next_num = self.counters.get(prefix, 0) + 1
+        self.counters[prefix] = next_num
+
+        placeholder = f"[{prefix}_{next_num}]"
+        self.value_to_placeholder[value] = placeholder
+        self.placeholder_to_value[placeholder] = value
+        return placeholder
+
+
+class MappingStore(Protocol):
+    """Контракт хранилища маппингов (в памяти или в Redis)."""
+
+    def get(self, session_id: str) -> SessionMapping:
+        ...
+
+    def save(self, session_id: str, mapping: SessionMapping, ttl_seconds: int = 600) -> None:
+        ...
+
+    def delete(self, session_id: str) -> None:
+        ...
