@@ -1,9 +1,11 @@
 import re
 
-from app.domain.models import BaseDetector, PiiSpan
+from app.domain.models import BaseDetector, EntityType, PiiSpan
+from app.domain.morphology import RussianMorphology, detect_target_case
 from app.storage.base import MappingStore
 
-PLACEHOLDER_RE = re.compile(r"\[[A-Z]+_\d+\]")
+# Группы в регулярке сразу вытаскивают тип сущности (PERSON) и номер (1)
+PLACEHOLDER_RE = re.compile(r"\[([A-Z]+)_(\d+)\]")
 
 
 def resolve_overlaps(spans: list[PiiSpan]) -> list[PiiSpan]:
@@ -28,17 +30,19 @@ def resolve_overlaps(spans: list[PiiSpan]) -> list[PiiSpan]:
 
 
 class PiiMasker:
-    """Ядро обратимого обезличивания текста."""
+    """Ядро обратимого обезличивания текста с поддержкой русской морфологии."""
 
     def __init__(
         self,
         detectors: list[BaseDetector],
         store: MappingStore,
         ttl_seconds: int = 600,
+        morphology: RussianMorphology | None = None,
     ) -> None:
         self._detectors = detectors
         self._store = store
         self._ttl_seconds = ttl_seconds
+        self._morphology = morphology or RussianMorphology()
 
     def mask(self, text: str, session_id: str) -> str:
         raw_spans: list[PiiSpan] = []
@@ -51,11 +55,18 @@ class PiiMasker:
         clean_spans = resolve_overlaps(raw_spans)
         mapping = self._store.get(session_id)
 
-        # Сначала выдаём номера слева направо (чтобы первый телефон был PHONE_1, а не PHONE_2)
-        replacements: list[tuple[PiiSpan, str]] = [
-            (span, mapping.get_or_create_placeholder(span.entity_type, span.text))
-            for span in clean_spans
-        ]
+        replacements: list[tuple[PiiSpan, str]] = []
+        for span in clean_spans:
+            canonical_key, display_value = self._morphology.normalize(
+                span.text,
+                span.entity_type,
+            )
+            placeholder = mapping.get_or_create_placeholder(
+                entity_type=span.entity_type,
+                value=display_value,
+                canonical_key=canonical_key,
+            )
+            replacements.append((span, placeholder))
 
         # Заменяем СПРАВА НАЛЕВО, чтобы не сбились координаты start/end у левых спанов
         result = text
@@ -70,8 +81,22 @@ class PiiMasker:
         if not mapping.placeholder_to_value:
             return text
 
-        # Один проход по строке за O(N) — быстро и без риска двойной подстановки
-        return PLACEHOLDER_RE.sub(
-            lambda m: mapping.placeholder_to_value.get(m.group(0), m.group(0)),
-            text,
-        )
+        def _replace(match: re.Match[str]) -> str:
+            placeholder = match.group(0)
+            original = mapping.placeholder_to_value.get(placeholder)
+            if original is None:
+                return placeholder
+
+            try:
+                entity_type = EntityType(match.group(1))
+            except ValueError:
+                return original
+
+            target_case = detect_target_case(text[: match.start()])
+            if target_case is None:
+                return original
+
+            return self._morphology.inflect(original, target_case, entity_type)
+
+        # Один проход по строке за O(N) с согласованием падежа по левому контексту
+        return PLACEHOLDER_RE.sub(_replace, text)

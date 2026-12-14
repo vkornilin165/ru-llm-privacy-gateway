@@ -12,9 +12,15 @@ class SessionMapping:
     value_to_placeholder: dict[str, str] = field(default_factory=dict)
     counters: dict[str, int] = field(default_factory=dict)
 
-    def get_or_create_placeholder(self, entity_type: EntityType, value: str) -> str:
-        """Возвращает существующую метку для значения или создаёт новую."""
-        existing = self.value_to_placeholder.get(value)
+    def get_or_create_placeholder(
+        self,
+        entity_type: EntityType,
+        value: str,
+        canonical_key: str | None = None,
+    ) -> str:
+        """Возвращает существующую метку по каноническому ключу или создаёт новую."""
+        lookup_key = canonical_key if canonical_key is not None else value
+        existing = self.value_to_placeholder.get(lookup_key)
         if existing is not None:
             return existing
 
@@ -23,7 +29,7 @@ class SessionMapping:
         self.counters[prefix] = next_num
 
         placeholder = f"[{prefix}_{next_num}]"
-        self.value_to_placeholder[value] = placeholder
+        self.value_to_placeholder[lookup_key] = placeholder
         self.placeholder_to_value[placeholder] = value
         return placeholder
 
