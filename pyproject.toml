@@ -9,6 +9,11 @@ description = "Async FastAPI PII-masking proxy for LLMs with Russian NLP support
 requires-python = ">=3.10"
 dependencies = [
     "pydantic>=2.7,<3.0",
+    "numpy>=1.26",
+    "razdel>=0.5.0",
+    "navec>=0.9.0",
+    "slovnet>=0.6.0",
+    "pymorphy3>=2.0.0",
 ]
 
 [project.optional-dependencies]
