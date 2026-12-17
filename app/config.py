@@ -10,6 +10,7 @@ class Settings:
     upstream_api_key: str = ""
     upstream_timeout_seconds: float = 60.0
     session_ttl_seconds: int = 600
+    redis_url: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -18,4 +19,5 @@ class Settings:
             upstream_api_key=os.getenv("UPSTREAM_API_KEY", ""),
             upstream_timeout_seconds=float(os.getenv("UPSTREAM_TIMEOUT_SECONDS", "60.0")),
             session_ttl_seconds=int(os.getenv("SESSION_TTL_SECONDS", "600")),
+            redis_url=os.getenv("REDIS_URL", "").strip(),
         )

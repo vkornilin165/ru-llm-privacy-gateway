@@ -1,3 +1,4 @@
+import json
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -32,6 +33,27 @@ class SessionMapping:
         self.value_to_placeholder[lookup_key] = placeholder
         self.placeholder_to_value[placeholder] = value
         return placeholder
+
+    def to_json(self) -> str:
+        """Сериализует таблицу замен в JSON-строку для хранения в Redis."""
+        return json.dumps(
+            {
+                "placeholder_to_value": self.placeholder_to_value,
+                "value_to_placeholder": self.value_to_placeholder,
+                "counters": self.counters,
+            },
+            ensure_ascii=False,
+        )
+
+    @classmethod
+    def from_json(cls, raw: str) -> "SessionMapping":
+        """Восстанавливает объект SessionMapping из JSON-строки."""
+        data = json.loads(raw)
+        return cls(
+            placeholder_to_value=dict(data.get("placeholder_to_value", {})),
+            value_to_placeholder=dict(data.get("value_to_placeholder", {})),
+            counters=dict(data.get("counters", {})),
+        )
 
 
 class MappingStore(Protocol):

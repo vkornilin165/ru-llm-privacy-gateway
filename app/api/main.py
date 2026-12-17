@@ -14,7 +14,9 @@ from app.detectors.ner_detector import SlovnetNerDetector
 from app.detectors.regex_detector import RegexDetector
 from app.domain.masker import PiiMasker
 from app.domain.streaming import StreamUnmasker
+from app.storage.base import MappingStore
 from app.storage.memory import InMemoryMappingStore
+from app.storage.redis_store import RedisMappingStore
 
 
 def _mask_messages(
@@ -81,12 +83,20 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
-        # 1. Инициализируем тяжёлые детекторы один раз при старте сервера
+        redis_store: RedisMappingStore | None = None
+
+        # 1. Инициализируем детекторы и выбираем хранилище (Redis или InMemory)
         if masker is not None:
             app_instance.state.masker = masker
         else:
             detectors = [RegexDetector(), SlovnetNerDetector()]
-            store = InMemoryMappingStore()
+            store: MappingStore
+            if cfg.redis_url:
+                redis_store = RedisMappingStore.from_url(cfg.redis_url)
+                store = redis_store
+            else:
+                store = InMemoryMappingStore()
+
             app_instance.state.masker = PiiMasker(
                 detectors=detectors,
                 store=store,
@@ -103,8 +113,10 @@ def create_app(
         try:
             yield
         finally:
-            # 3. Корректно закрываем все сокеты при остановке сервера (graceful shutdown)
+            # 3. Корректно закрываем HTTP и Redis соединения при остановке сервера
             await client.aclose()
+            if redis_store is not None:
+                redis_store.close()
 
     app_instance = FastAPI(
         title="RU LLM Privacy Gateway",
@@ -151,7 +163,6 @@ def create_app(
                     headers=headers,
                 )
             except httpx.HTTPError as exc:
-                # Никогда не возвращаем в ошибке сырой промпт или детали с ПДн
                 raise HTTPException(status_code=502, detail="Upstream LLM unavailable") from exc
 
             if upstream_resp.status_code >= 400:
@@ -165,7 +176,6 @@ def create_app(
             return JSONResponse(content=restored, headers={"X-Session-ID": session_id})
 
         # Ветка 2: потоковый SSE-стриминг
-        # Открываем поток ДО возврата StreamingResponse, чтобы поймать 401/429/500 до отправки 200 OK
         upstream_req = client.build_request(
             "POST",
             "/v1/chat/completions",
@@ -240,7 +250,6 @@ def create_app(
 
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
             finally:
-                # Гарантированно возвращаем соединение в пул, даже если клиент закрыл вкладку
                 await upstream_resp.aclose()
 
         return StreamingResponse(
@@ -256,5 +265,4 @@ def create_app(
     return app_instance
 
 
-# Экземпляр по умолчанию для запуска командой: uvicorn app.api.main:app --reload
 app = create_app()
