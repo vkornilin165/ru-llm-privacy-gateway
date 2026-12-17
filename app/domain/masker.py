@@ -76,7 +76,7 @@ class PiiMasker:
         self._store.save(session_id, mapping, ttl_seconds=self._ttl_seconds)
         return result
 
-    def unmask(self, text: str, session_id: str) -> str:
+    def unmask(self, text: str, session_id: str, left_context: str = "") -> str:
         mapping = self._store.get(session_id)
         if not mapping.placeholder_to_value:
             return text
@@ -92,7 +92,7 @@ class PiiMasker:
             except ValueError:
                 return original
 
-            target_case = detect_target_case(text[: match.start()])
+            target_case = detect_target_case(left_context + text[: match.start()])
             if target_case is None:
                 return original
 
